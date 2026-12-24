@@ -85,8 +85,8 @@ func TestMerkle_SingleLeafRootIsLeaf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tree.Root() != leaf {
-		t.Error("root of single-leaf tree should equal the leaf")
+	if tree.Root() != hashLeaf(leaf) {
+		t.Error("root of single-leaf tree should be the hashed leaf")
 	}
 }
 
@@ -135,6 +135,23 @@ func TestMerkle_WrongLeafFailsProof(t *testing.T) {
 	fake := [32]byte{0xde, 0xad}
 	if VerifyProof(fake, proof, tree.Root()) {
 		t.Error("forged leaf should not verify")
+	}
+}
+
+func TestMerkle_DuplicatedLastLeafChangesRoot(t *testing.T) {
+	a, b, c := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	t1, _ := NewMerkleTree([][32]byte{a, b, c})
+	t2, _ := NewMerkleTree([][32]byte{a, b, c, c})
+	if t1.Root() == t2.Root() {
+		t.Fatal("[a b c] and [a b c c] have the same root (CVE-2012-2459)")
+	}
+}
+
+func TestMerkle_InternalNodeCannotPoseAsLeaf(t *testing.T) {
+	full, _ := NewMerkleTree([][32]byte{{1}, {2}, {3}, {4}})
+	short, _ := NewMerkleTree([][32]byte{full.levels[1][0], full.levels[1][1]})
+	if full.Root() == short.Root() {
+		t.Fatal("level-1 nodes presented as leaves give the same root")
 	}
 }
 

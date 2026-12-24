@@ -25,14 +25,27 @@ class Message:
 
     @classmethod
     def from_json(cls, data: bytes) -> Message:
-        body = json.loads(data)
-        return cls(
-            type=body["type"],
-            from_id=bytes(body.get("from") or ZERO_ID),
-            id=body.get("id", ""),
-            payload=body.get("payload"),
-        )
+        body = json.loads(data)                     # invalid JSON → ValueError
+        if not isinstance(body, dict):
+            raise ValueError("message must be a JSON object")
+        msg_type = body.get("type", "")             # Go: missing field → zero value
+        msg_id = body.get("id", "")
+        payload = body.get("payload")
+        if not isinstance(msg_type, str) or not isinstance(msg_id, str):
+            raise ValueError("type and id must be strings")
+        if payload is not None and not isinstance(payload, dict):
+            raise ValueError("payload must be a JSON object")
+        return cls(type=msg_type, from_id=_node_id(body.get("from")), id=msg_id, payload=payload)
 
+
+def _node_id(raw) -> bytes:
+    if raw is None:
+        return ZERO_ID
+    if not isinstance(raw, list) or not all(
+        isinstance(b, int) and not isinstance(b, bool) and 0 <= b <= 255 for b in raw
+    ):
+        raise ValueError("from must be an array of bytes")
+    return bytes(raw[:32]).ljust(32, b"\x00")
 
 def encode_frame(msg: Message) -> bytes:
     """Length-prefixed message, ready to write to a stream."""
