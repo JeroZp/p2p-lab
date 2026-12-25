@@ -214,8 +214,8 @@ func (e *Engine) FetchFile(root [32]byte) (data []byte, err error) {
 	}
 
 	data, err = Reassemble(results)
-	if err != nil {
-		return nil, err
+	if int64(len(data)) != m.Size {
+		return nil, fmt.Errorf("file size %d does not match manifest size %d", len(data), m.Size)
 	}
 
 	// We now hold every chunk: become a provider (seeding)

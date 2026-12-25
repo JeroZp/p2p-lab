@@ -11,11 +11,20 @@ type MerkleTree struct {
 	levels [][][32]byte
 }
 
-// hashPair computes SHA256(left || right)
-func hashPair(left, right [32]byte) [32]byte {
-	var buf [64]byte
-	copy(buf[:32], left[:])
-	copy(buf[32:], right[:])
+// Domain separation (RFC 6962): leaves and internal nodes are hashed with
+// different prefixes, so a leaf can never be confused with an internal node.
+func hashLeaf(leaf [32]byte) [32]byte {
+	var buf [33]byte
+	buf[0] = 0x00
+	copy(buf[1:], leaf[:])
+	return sha256.Sum256(buf[:])
+}
+
+func hashNode(left, right [32]byte) [32]byte {
+	var buf [65]byte
+	buf[0] = 0x01
+	copy(buf[1:33], left[:])
+	copy(buf[33:], right[:])
 	return sha256.Sum256(buf[:])
 }
 
@@ -27,18 +36,19 @@ func NewMerkleTree(leaves [][32]byte) (*MerkleTree, error) {
 	}
 
 	level := make([][32]byte, len(leaves))
-	copy(level, leaves)
+	for i, l := range leaves {
+		level[i] = hashLeaf(l)
+	}
 	levels := [][][32]byte{level}
 
 	for len(level) > 1 {
 		var next [][32]byte
 		for i := 0; i < len(level); i += 2 {
-			left := level[i]
-			right := left // duplicate if odd
-			if i+1 < len(level) {
-				right = level[i+1]
+			if i+1 == len(level) {
+				next = append(next, level[i]) // odd node: carried up, never duplicated
+				continue
 			}
-			next = append(next, hashPair(left, right))
+			next = append(next, hashNode(level[i], level[i+1]))
 		}
 		levels = append(levels, next)
 		level = next
@@ -65,15 +75,11 @@ func (t *MerkleTree) Proof(index int) ([]ProofStep, error) {
 
 	var proof []ProofStep
 	for _, level := range t.levels[:len(t.levels)-1] {
-		sibling := index ^ 1 // flips the last bit: 4↔5, 6↔7
-		if sibling >= len(level) {
-			sibling = index // odd level: node was paired with itself
+		sibling := index ^ 1
+		if sibling < len(level) {
+			proof = append(proof, ProofStep{Hash: level[sibling], IsLeft: sibling < index})
 		}
-		proof = append(proof, ProofStep{
-			Hash:   level[sibling],
-			IsLeft: sibling < index,
-		})
-		index /= 2 // move up one level
+		index /= 2
 	}
 	return proof, nil
 }
@@ -81,12 +87,12 @@ func (t *MerkleTree) Proof(index int) ([]ProofStep, error) {
 // VerifyProof recomputes the root from a leaf and its proof.
 // Needs no access to the tree, only the trusted root hash.
 func VerifyProof(leaf [32]byte, proof []ProofStep, root [32]byte) bool {
-	h := leaf
+	h := hashLeaf(leaf)
 	for _, step := range proof {
 		if step.IsLeft {
-			h = hashPair(step.Hash, h)
+			h = hashNode(step.Hash, h)
 		} else {
-			h = hashPair(h, step.Hash)
+			h = hashNode(h, step.Hash)
 		}
 	}
 	return h == root
