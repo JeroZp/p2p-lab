@@ -78,7 +78,7 @@ func main() {
 		}
 		node.Maintain(peers)
 	}
-
+	node.StartPeerExchange()
 	go bootstrapDHT(node, dhtNode)
 
 	// --- HTTP: metrics + API ---

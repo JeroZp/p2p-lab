@@ -16,9 +16,10 @@ const (
 	TypePing      MessageType = "ping"
 	TypePong      MessageType = "pong"
 	TypeHandshake MessageType = "handshake"
-	TypeGossip	  MessageType = "gossip"
+	TypeGossip    MessageType = "gossip"
 
-	TypeHeartbeat  MessageType = "heartbeat"
+	TypeHeartbeat MessageType = "heartbeat"
+	TypePeers     MessageType = "peers"
 )
 
 // Mesagge is the envelope for every message exchanged between nodes.
