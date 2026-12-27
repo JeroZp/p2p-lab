@@ -30,6 +30,11 @@ type Message struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
+// HandshakePayload carries the address others can dial to reach the sender.
+type HandshakePayload struct {
+	Addr string `json:"addr"`
+}
+
 // maxMessageSize caps incoming messages to prevent memory exhaustion
 // from a malformed or malicious peer sending a huge length prefix.
 const maxMessageSize = 10 * 1024 * 1024 // 10MB

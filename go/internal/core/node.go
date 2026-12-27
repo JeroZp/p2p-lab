@@ -7,6 +7,7 @@ import (
 	"net"
 	"sync"
 
+	"encoding/json"
 	"math/rand"
 	"time"
 
@@ -25,6 +26,7 @@ const (
 type Node struct {
 	ID      common.NodeID
 	keyPair common.KeyPair
+	Advertise string // address others can dial, e.g. node3:7000
 
 	listener net.Listener
 	peers    map[common.NodeID]*Conn
@@ -126,7 +128,7 @@ func (n *Node) dialConn(addr string) (*Conn, error) {
 	conn := newConn(n.ctx, placeholder, tc)
 	conn.start()
 
-	handshake := Message{Type: TypeHandshake, From: n.ID, ID: "handshake"}
+	handshake := n.handshakeMessage()
 	if err := conn.Send(handshake); err != nil {
 		conn.close()
 		return nil, fmt.Errorf("send handshake: %w", err)
@@ -155,6 +157,10 @@ func (n *Node) serveConn(conn *Conn) {
 				}
 				// now we know the peer's NodeID - register them properly
 				conn.id = msg.From
+				var hs HandshakePayload
+				if err := json.Unmarshal(msg.Payload, &hs); err == nil {
+					conn.addr = hs.Addr
+				}
 				n.addPeer(conn)
 				log.Printf("peer connected: %s", msg.From)
 				n.onConnectMu.RLock()
@@ -165,7 +171,7 @@ func (n *Node) serveConn(conn *Conn) {
 				handshakeDone = true
 
 				if conn.id != n.ID {
-					reply := Message{Type: TypeHandshake, From: n.ID, ID: "handshake"}
+					reply := n.handshakeMessage()
 					conn.Send(reply)
 				}
 				continue
@@ -390,4 +396,13 @@ func (n *Node) OnPeerConnected(f func(id common.NodeID)) {
 	n.onConnectMu.Lock()
 	defer n.onConnectMu.Unlock()
 	n.onConnect = append(n.onConnect, f)
+}
+
+// handshakeMessage is how we introduce ourselves to a peer.
+func (n *Node) handshakeMessage() Message {
+	msg := Message{Type: TypeHandshake, From: n.ID, ID: "handshake"}
+	if n.Advertise != "" {
+		msg.Payload, _ = json.Marshal(HandshakePayload{Addr: n.Advertise})
+	}
+	return msg
 }
