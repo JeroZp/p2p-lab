@@ -317,30 +317,21 @@ func (n *Node) Maintain(addrs []string) {
 func (n *Node) maintainLoop(addrs []string) {
 	defer n.wg.Done()
 
-	type target struct {
-		conn    *Conn         // the connection we dialed, if any
-		backoff time.Duration // current backoff (without jitter)
-		nextTry time.Time     // don't dial before this
-	}
-	targets := make(map[string]*target, len(addrs))
+	targets := make(map[string]*target)
 	for _, a := range addrs {
-		targets[a] = &target{}
+		targets[a] = &target{seed: true}
 	}
 
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()
 
 	for {
-		// Reconcile: desired = every address, actual = live connections
-		for addr, t := range targets {
-			if t.conn != nil && t.conn.State() == StateConnected {
-				t.backoff = 0
-				continue
-			}
-			if time.Now().Before(t.nextTry) {
-				continue
-			}
+		n.addKnownPeers(targets)
 
+		for addr, t := range targets {
+			if !n.shouldDial(t) {
+				continue
+			}
 			conn, err := n.dialConn(addr)
 			if err != nil {
 				t.backoff = nextBackoff(t.backoff)
@@ -350,6 +341,7 @@ func (n *Node) maintainLoop(addrs []string) {
 				continue
 			}
 			t.conn = conn
+			t.nextTry = time.Now().Add(handshakeWait)
 			log.Printf("connected to %s", addr)
 		}
 

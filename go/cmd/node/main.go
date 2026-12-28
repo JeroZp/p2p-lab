@@ -70,14 +70,13 @@ func main() {
 	transferEngine := transfer.NewEngine(node, dhtNode, *addr)
 	transferEngine.Start()
 
-	// --- Connect to peers ---
+	var seeds []string
 	if *dialList != "" {
-		var peers []string
 		for _, p := range strings.Split(*dialList, ",") {
-			peers = append(peers, strings.TrimSpace(p))
+			seeds = append(seeds, strings.TrimSpace(p))
 		}
-		node.Maintain(peers)
 	}
+	node.Maintain(seeds)
 	node.StartPeerExchange()
 	go bootstrapDHT(node, dhtNode)
 

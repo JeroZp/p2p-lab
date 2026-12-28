@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"log"
 	"time"
@@ -11,7 +12,11 @@ import (
 // peerExchangeInterval is a variable so tests can shorten it.
 var peerExchangeInterval = 5 * time.Second
 
-const maxKnownPeers = 100
+const (
+	maxKnownPeers = 100
+	handshakeWait = 2 * time.Second // time for a dialed peer to introduce itself
+	dialGrace     = 3 * time.Second // head start for the node that dials first
+)
 
 // PeerInfo says where a peer can be reached.
 type PeerInfo struct {
@@ -89,4 +94,70 @@ func (n *Node) handlePeers(msg Message) {
 		n.known[p.ID] = p.Addr
 		log.Printf("discovered peer %s at %s", p.ID.String()[:8], p.Addr)
 	}
+}
+
+// target is an address we want to stay connected to.
+type target struct {
+	id           common.NodeID // who lives there; zero until we know
+	seed         bool          // came from -dial, not discovered
+	conn         *Conn         // last connection we opened to it
+	backoff      time.Duration
+	nextTry      time.Time
+	missingSince time.Time // zero while connected
+}
+
+// addKnownPeers turns the peers we heard about into targets.
+func (n *Node) addKnownPeers(targets map[string]*target) {
+	n.knownMu.Lock()
+	defer n.knownMu.Unlock()
+	for id, addr := range n.known {
+		if _, ok := targets[addr]; !ok {
+			targets[addr] = &target{id: id}
+		}
+	}
+}
+
+// shouldDial decides whether to dial a target now.
+func (n *Node) shouldDial(t *target) bool {
+	if id, ok := n.registeredID(t.conn); ok {
+		t.id = id
+	}
+	if n.isConnected(t.id) {
+		t.backoff, t.nextTry, t.missingSince = 0, time.Time{}, time.Time{}
+		return false
+	}
+
+	now := time.Now()
+	if t.missingSince.IsZero() {
+		t.missingSince = now
+	}
+	// The smaller NodeID dials first. The other one only steps in if
+	// that hasn't worked after dialGrace.
+	weAreBigger := bytes.Compare(n.ID[:], t.id[:]) > 0
+	if !t.seed && weAreBigger && now.Sub(t.missingSince) < dialGrace {
+		return false
+	}
+	return now.After(t.nextTry)
+}
+
+// isConnected reports whether we have a live connection to a NodeID,
+// no matter which side opened it.
+func (n *Node) isConnected(id common.NodeID) bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	conn, ok := n.peers[id]
+	return ok && conn.State() == StateConnected
+}
+
+// registeredID returns the NodeID that answered on conn, once the
+// handshake is done.
+func (n *Node) registeredID(conn *Conn) (common.NodeID, bool) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	for id, c := range n.peers {
+		if c == conn {
+			return id, true
+		}
+	}
+	return common.NodeID{}, false
 }
