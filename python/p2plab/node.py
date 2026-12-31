@@ -10,13 +10,15 @@ import asyncio
 import logging
 import random
 import time
+import base64
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from prometheus_client import Gauge
 
-from .identity import load_or_create
+from .identity import load_or_create, public_bytes, sign_proof, verify_proof
 from .wire import ZERO_ID, Message, encode_frame, read_message
 
 log = logging.getLogger("p2plab.node")
@@ -33,6 +35,14 @@ CONNECTIONS = Gauge("p2p_connections_active", "Current number of active connecti
 Handler = Callable[[Message], Awaitable[None]]
 
 
+def _b64_field(msg: Message, name: str) -> bytes:
+    """Read a base64 field from a payload (Go encodes []byte this way)."""
+    value = (msg.payload or {}).get(name)
+    if not isinstance(value, str):
+        raise ValueError(f"{msg.type}: missing {name}")
+    return base64.b64decode(value)
+
+
 class PeerClosed(Exception):
     """Raised inside a connection's task group to end it."""
 
@@ -40,6 +50,9 @@ class PeerClosed(Exception):
 class Peer:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, dialed: bool):
         self.id = ZERO_ID                # known after the handshake
+        self.key: bytes | None = None    # the peer's public key
+        self.nonce = os.urandom(32)      # challenge we send on this connection
+        self.verified = False            # True once its proof is valid
         self.reader = reader
         self.writer = writer
         self.dialed = dialed
@@ -95,7 +108,7 @@ class Node:
         async with asyncio.timeout(2):
             reader, writer = await asyncio.open_connection(host, port)
         peer = Peer(reader, writer, dialed=True)
-        peer.outbox.put_nowait(self.message("handshake", "handshake"))  # dialer goes first
+        peer.outbox.put_nowait(self._handshake_message(peer))  # dialer goes first
         self._spawn(self._run_peer(peer))
         return peer
 
@@ -143,8 +156,14 @@ class Node:
             if msg.type == "heartbeat":
                 continue
             if msg.type == "handshake":
-                await self._handshake(peer, msg)
+                await self._receive_handshake(peer, msg)
                 continue
+            if not peer.verified:                   # only a valid proof opens the door
+                self._receive_proof(peer, msg)
+                continue
+            # A peer only speaks for itself, except when it forwards gossip
+            if msg.type != "gossip" and msg.from_id != peer.id:
+                raise PeerClosed("message sent as another node")
             handler = self.handlers.get(msg.type)
             if handler is None:
                 continue                            # unknown type: ignore, like Go
@@ -171,13 +190,37 @@ class Node:
 
     # ---------- peer pool ----------
 
-    async def _handshake(self, peer: Peer, msg: Message) -> None:
-        if peer.id != ZERO_ID:
+    def _handshake_message(self, peer: Peer) -> Message:
+        return self.message("handshake", "handshake", {
+            "addr": "",                             # we don't advertise an address
+            "key": base64.b64encode(public_bytes(self.key)).decode(),
+            "nonce": base64.b64encode(peer.nonce).decode(),
+        })
+
+    async def _receive_handshake(self, peer: Peer, msg: Message) -> None:
+        """Store who the peer claims to be and answer its challenge."""
+        if peer.key is not None:
             return                                  # duplicate handshake: ignore
         if msg.from_id == self.id:
             raise PeerClosed("connected to ourselves")
+        key, nonce = _b64_field(msg, "key"), _b64_field(msg, "nonce")
+        if len(nonce) != 32:
+            raise PeerClosed("bad nonce size")
+        peer.id, peer.key = msg.from_id, key
 
-        peer.id = msg.from_id
+        if not peer.dialed:                         # accepting side replies
+            await peer.outbox.put(self._handshake_message(peer))
+        sig = sign_proof(self.key, nonce, peer.id)
+        await peer.outbox.put(self.message("proof", "proof", {"sig": base64.b64encode(sig).decode()}))
+
+    def _receive_proof(self, peer: Peer, msg: Message) -> None:
+        """Register the peer if it proves it owns its NodeID."""
+        if msg.type != "proof" or peer.key is None:
+            raise PeerClosed(f"expected a proof, got {msg.type}")
+        if not verify_proof(peer.id, peer.key, peer.nonce, self.id, _b64_field(msg, "sig")):
+            raise PeerClosed("invalid proof")
+        peer.verified = True
+
         old = self.peers.get(peer.id)
         if old is not None and old is not peer:
             old.writer.close()                      # newest connection wins (Go: addPeer)
@@ -185,11 +228,8 @@ class Node:
             CONNECTIONS.inc()
         self.peers[peer.id] = peer
         log.info("peer connected: %s", peer.id.hex())
-
         for callback in self.on_connect:
             callback(peer.id)
-        if not peer.dialed:                         # accepting side replies
-            await peer.outbox.put(self.message("handshake", "handshake"))
 
     def _unregister(self, peer: Peer) -> None:
         if self.peers.get(peer.id) is peer:         # only if still the registered one
