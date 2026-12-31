@@ -1,6 +1,10 @@
 import asyncio
 
 import pytest
+import base64
+
+from p2plab.identity import public_bytes, sign_proof
+from p2plab.wire import Message, encode_frame, read_message
 
 from p2plab import node as node_mod
 from p2plab.node import Node
@@ -65,5 +69,30 @@ async def test_heartbeat_keeps_idle_peers_alive(tmp_path, fast_heartbeat):
     a, b = await pair(tmp_path)
     await asyncio.sleep(0.5)            # many timeouts' worth of silence...
     assert b.id in a.peers and a.id in b.peers   # ...but heartbeats kept it alive
+    await a.close()
+    await b.close()
+
+async def test_impostor_is_rejected(tmp_path):
+    a, b = await pair(tmp_path)
+    before = b.peers[a.id]
+
+    # The attacker knows a's NodeID and public key, but not its private key
+    attacker = Node(tmp_path / "attacker.key")
+    reader, writer = await asyncio.open_connection("127.0.0.1", b.port)
+    writer.write(encode_frame(Message("handshake", a.id, "handshake", {
+        "key": base64.b64encode(public_bytes(a.key)).decode(),
+        "nonce": base64.b64encode(bytes(32)).decode(),
+    })))
+    hello = await read_message(reader)
+    sig = sign_proof(attacker.key, base64.b64decode(hello.payload["nonce"]), b.id)
+    writer.write(encode_frame(Message("proof", a.id, "proof", {
+        "sig": base64.b64encode(sig).decode(),
+    })))
+
+    async with asyncio.timeout(2):
+        await reader.read()             # b closes the connection
+    assert b.peers[a.id] is before
+
+    writer.close()
     await a.close()
     await b.close()

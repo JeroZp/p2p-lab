@@ -211,3 +211,5 @@ before and after an experiment.
 - Nodes started without `-advertise` (such as the Python node) are not
   announced to others: they only connect to the addresses they dial.
 - `make cluster-down` wipes all node identities and shared files.
+- Traffic is authenticated at connection time but not encrypted, and
+  gossip messages are not signed by their author.

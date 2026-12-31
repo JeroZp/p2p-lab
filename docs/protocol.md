@@ -40,8 +40,12 @@ NodeID = SHA-256 of the node's raw 32-byte Ed25519 public key.
 
 ## Connection rules
 
-- The **dialing** side sends `handshake` first. The accepting side
-  registers the peer and replies with its own `handshake`.
+- The **dialing** side sends `handshake` first and the accepting side
+  replies with its own. Each side then sends a `proof`: an Ed25519
+  signature of `"p2p-lab handshake v1" + nonce received + receiver's NodeID`.
+- A peer is registered only if SHA-256(`key`) is its NodeID and its proof
+  is valid. Any other message before the proof closes the connection.
+- After that, `from` must be the peer's own NodeID, except in `gossip`.
 - Both sides send a `heartbeat` every 2s. A connection that receives
   nothing for **6 seconds is closed**. A peer that never sends anything
   gets disconnected.
@@ -50,7 +54,8 @@ NodeID = SHA-256 of the node's raw 32-byte Ed25519 public key.
 
 | Type | Payload | Reply |
 |---|---|---|
-| `handshake` | optional `{"addr": string}`: address others can dial; `id: "handshake"` | `handshake` |
+| `handshake` | `{"addr": string, "key": base64, "nonce": base64 (32 bytes)}`; `addr` may be empty; `id: "handshake"` | `handshake`, then `proof` |
+| `proof` | `{"sig": base64}` | none |
 | `peers` | `{"peers": [{"id": NodeID, "addr": string}]}` | none; sent to every peer every 5s |
 | `heartbeat` | none; `from` may be all zeros, `id` empty | none |
 | `gossip` | `{"ttl": int, "data": base64, "sent_at": unix nanos}` | none; forward with `ttl - 1` while `ttl > 1`, keeping `id` and `from` |
