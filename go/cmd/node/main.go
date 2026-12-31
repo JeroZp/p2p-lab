@@ -32,6 +32,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:7000", "P2P address to listen on")
 	dialList := flag.String("dial", "", "comma-separated peer addresses to connect to")
 	keyPath := flag.String("key", "node_data/node.key", "path to Ed25519 key file")
+	advertise := flag.String("advertise", "", "address other nodes can dial, e.g. node3:7000")
 	httpAddr := flag.String("metrics", "127.0.0.1:9100", "HTTP address for /metrics and the API")
 	otelEndpoint := flag.String("otel", "", "OpenTelemetry collector endpoint (e.g. localhost:4318)")
 	flag.Parse()
@@ -52,6 +53,7 @@ func main() {
 		}
 	}
 
+	node.Advertise = *advertise
 	if err := node.Listen(*addr); err != nil {
 		log.Fatalf("listen: %v", err)
 	}
@@ -68,15 +70,14 @@ func main() {
 	transferEngine := transfer.NewEngine(node, dhtNode, *addr)
 	transferEngine.Start()
 
-	// --- Connect to peers ---
+	var seeds []string
 	if *dialList != "" {
-		var peers []string
 		for _, p := range strings.Split(*dialList, ",") {
-			peers = append(peers, strings.TrimSpace(p))
+			seeds = append(seeds, strings.TrimSpace(p))
 		}
-		node.Maintain(peers)
 	}
-
+	node.Maintain(seeds)
+	node.StartPeerExchange()
 	go bootstrapDHT(node, dhtNode)
 
 	// --- HTTP: metrics + API ---

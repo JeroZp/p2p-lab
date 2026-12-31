@@ -7,6 +7,7 @@ import (
 	"net"
 	"sync"
 
+	"encoding/json"
 	"math/rand"
 	"time"
 
@@ -23,8 +24,11 @@ const (
 // Node is a P2P node. It listens for incoming connections,
 // dials outgoing connections, and manages a pool of active peers.
 type Node struct {
-	ID      common.NodeID
-	keyPair common.KeyPair
+	ID        common.NodeID
+	keyPair   common.KeyPair
+	Advertise string                   // address others can dial, e.g. node3:7000
+	known     map[common.NodeID]string // peers we heard about → their address
+	knownMu   sync.Mutex
 
 	listener net.Listener
 	peers    map[common.NodeID]*Conn
@@ -41,7 +45,7 @@ type Node struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	onConnect 	[]func(common.NodeID)
+	onConnect   []func(common.NodeID)
 	onConnectMu sync.RWMutex
 }
 
@@ -58,6 +62,7 @@ func NewNode(keyPath string) (*Node, error) {
 		ID:      id,
 		keyPair: kp,
 		peers:   make(map[common.NodeID]*Conn),
+		known:   make(map[common.NodeID]string),
 		subs:    make(map[MessageType]chan Message),
 		Inbound: make(chan Message, 128),
 		metrics: newCoreMetrics(),
@@ -126,7 +131,7 @@ func (n *Node) dialConn(addr string) (*Conn, error) {
 	conn := newConn(n.ctx, placeholder, tc)
 	conn.start()
 
-	handshake := Message{Type: TypeHandshake, From: n.ID, ID: "handshake"}
+	handshake := n.handshakeMessage()
 	if err := conn.Send(handshake); err != nil {
 		conn.close()
 		return nil, fmt.Errorf("send handshake: %w", err)
@@ -150,11 +155,15 @@ func (n *Node) serveConn(conn *Conn) {
 		select {
 		case msg := <-conn.inbound:
 			if msg.Type == TypeHandshake {
-				if handshakeDone {	// ignore duplicate handshakes
+				if handshakeDone { // ignore duplicate handshakes
 					continue
 				}
 				// now we know the peer's NodeID - register them properly
 				conn.id = msg.From
+				var hs HandshakePayload
+				if err := json.Unmarshal(msg.Payload, &hs); err == nil {
+					conn.addr = hs.Addr
+				}
 				n.addPeer(conn)
 				log.Printf("peer connected: %s", msg.From)
 				n.onConnectMu.RLock()
@@ -165,14 +174,17 @@ func (n *Node) serveConn(conn *Conn) {
 				handshakeDone = true
 
 				if conn.id != n.ID {
-					reply := Message{Type: TypeHandshake, From: n.ID, ID: "handshake"}
+					reply := n.handshakeMessage()
 					conn.Send(reply)
 				}
 				continue
 			}
 
 			n.metrics.messagesReceivedTotal.WithLabelValues(string(msg.Type)).Inc()
-
+			if msg.Type == TypePeers {
+				n.handlePeers(msg)
+				continue
+			}
 			// forward all other message to the node's inbound channel
 			if !n.dispatch(msg) {
 				return
@@ -305,30 +317,21 @@ func (n *Node) Maintain(addrs []string) {
 func (n *Node) maintainLoop(addrs []string) {
 	defer n.wg.Done()
 
-	type target struct {
-		conn    *Conn         // the connection we dialed, if any
-		backoff time.Duration // current backoff (without jitter)
-		nextTry time.Time     // don't dial before this
-	}
-	targets := make(map[string]*target, len(addrs))
+	targets := make(map[string]*target)
 	for _, a := range addrs {
-		targets[a] = &target{}
+		targets[a] = &target{seed: true}
 	}
 
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()
 
 	for {
-		// Reconcile: desired = every address, actual = live connections
-		for addr, t := range targets {
-			if t.conn != nil && t.conn.State() == StateConnected {
-				t.backoff = 0
-				continue
-			}
-			if time.Now().Before(t.nextTry) {
-				continue
-			}
+		n.addKnownPeers(targets)
 
+		for addr, t := range targets {
+			if !n.shouldDial(t) {
+				continue
+			}
 			conn, err := n.dialConn(addr)
 			if err != nil {
 				t.backoff = nextBackoff(t.backoff)
@@ -338,6 +341,7 @@ func (n *Node) maintainLoop(addrs []string) {
 				continue
 			}
 			t.conn = conn
+			t.nextTry = time.Now().Add(handshakeWait)
 			log.Printf("connected to %s", addr)
 		}
 
@@ -390,4 +394,13 @@ func (n *Node) OnPeerConnected(f func(id common.NodeID)) {
 	n.onConnectMu.Lock()
 	defer n.onConnectMu.Unlock()
 	n.onConnect = append(n.onConnect, f)
+}
+
+// handshakeMessage is how we introduce ourselves to a peer.
+func (n *Node) handshakeMessage() Message {
+	msg := Message{Type: TypeHandshake, From: n.ID, ID: "handshake"}
+	if n.Advertise != "" {
+		msg.Payload, _ = json.Marshal(HandshakePayload{Addr: n.Advertise})
+	}
+	return msg
 }

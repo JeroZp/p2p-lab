@@ -206,6 +206,8 @@ before and after an experiment.
 
 - Dead providers are never removed from DHT records; fetches skip them
   quickly, but the records stay.
-- Connections only form along the static `-dial` lists: there is no
-  peer discovery, so a node that isn't in anyone's list can't join.
+- A new node needs at least one live seed (`-dial`) to join. If all its
+  seeds are down, it stays isolated until one comes back.
+- Nodes started without `-advertise` (such as the Python node) are not
+  announced to others: they only connect to the addresses they dial.
 - `make cluster-down` wipes all node identities and shared files.

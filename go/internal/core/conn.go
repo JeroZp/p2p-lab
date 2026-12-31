@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net"
 	"sync"
-	"time"
 	"sync/atomic"
+	"time"
 
 	"github.com/JeroZp/p2p-lab/internal/common"
 )
@@ -29,6 +29,7 @@ type Conn struct {
 	id    common.NodeID // Identify of the remote peer
 	conn  net.Conn      // underlying TCP connection
 	state ConnState
+	addr  string       // address the peer advertises, if any
 	mu    sync.RWMutex // protects state
 
 	outbound chan Message // messages to send go here
@@ -86,27 +87,27 @@ func (c *Conn) Send(msg Message) error {
 // readLoop continuously reads messages from the TCP connection
 // and puts them on the inbound channel.
 func (c *Conn) readLoop() {
-    defer c.wg.Done()
-    defer c.close()
+	defer c.wg.Done()
+	defer c.close()
 
-    for {
-        msg, err := ReadMessage(c.conn)
-        if err != nil {
-            return
-        }
+	for {
+		msg, err := ReadMessage(c.conn)
+		if err != nil {
+			return
+		}
 
-        c.lastSeen.Store(time.Now().UnixNano())
+		c.lastSeen.Store(time.Now().UnixNano())
 
-        if msg.Type == TypeHeartbeat {
-            continue
-        }
+		if msg.Type == TypeHeartbeat {
+			continue
+		}
 
-        select {
-        case c.inbound <- msg:
-        case <-c.ctx.Done():
-            return
-        }
-    }
+		select {
+		case c.inbound <- msg:
+		case <-c.ctx.Done():
+			return
+		}
+	}
 }
 
 // writeLoop continuously reads from the outbound channel

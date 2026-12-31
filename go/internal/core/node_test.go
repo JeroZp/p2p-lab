@@ -197,3 +197,28 @@ func TestNode_PeerDoneClosesWhenPeerDies(t *testing.T) {
 		t.Error("done channel not closed after B died")
 	}
 }
+
+func TestNode_HandshakeCarriesAdvertisedAddress(t *testing.T) {
+	nodeA, _ := NewNode(t.TempDir() + "/a.key")
+	nodeB, _ := NewNode(t.TempDir() + "/b.key")
+	defer nodeA.Shutdown()
+	defer nodeB.Shutdown()
+	nodeB.Advertise = "nodeB:7000"
+
+	if err := nodeB.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := nodeA.Dial(nodeB.Addr()); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(2*time.Second, func() bool { return len(nodeA.Peers()) == 1 }) {
+		t.Fatal("A never registered B")
+	}
+
+	nodeA.mu.RLock()
+	got := nodeA.peers[nodeB.ID].addr
+	nodeA.mu.RUnlock()
+	if got != "nodeB:7000" {
+		t.Errorf("got address %q, want nodeB:7000", got)
+	}
+}

@@ -50,7 +50,8 @@ NodeID = SHA-256 of the node's raw 32-byte Ed25519 public key.
 
 | Type | Payload | Reply |
 |---|---|---|
-| `handshake` | none, `id: "handshake"` | `handshake` |
+| `handshake` | optional `{"addr": string}`: address others can dial; `id: "handshake"` | `handshake` |
+| `peers` | `{"peers": [{"id": NodeID, "addr": string}]}` | none; sent to every peer every 5s |
 | `heartbeat` | none; `from` may be all zeros, `id` empty | none |
 | `gossip` | `{"ttl": int, "data": base64, "sent_at": unix nanos}` | none; forward with `ttl - 1` while `ttl > 1`, keeping `id` and `from` |
 | `dht_find_node` | `{"target": NodeID, "addr": string}` | `dht_find_reply` |
