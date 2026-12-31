@@ -29,8 +29,11 @@ type Conn struct {
 	id    common.NodeID // Identify of the remote peer
 	conn  net.Conn      // underlying TCP connection
 	state ConnState
-	addr  string       // address the peer advertises, if any
-	mu    sync.RWMutex // protects state
+	addr  string // address the peer advertises, if any
+	key   []byte // public key the peer sent in its handshake
+	nonce []byte // challenge we send on this connection
+
+	mu sync.RWMutex // protects state
 
 	outbound chan Message // messages to send go here
 	inbound  chan Message // messages receive land here
@@ -48,6 +51,7 @@ func newConn(ctx context.Context, peerID common.NodeID, conn net.Conn) *Conn {
 	c := &Conn{
 		id:       peerID,
 		conn:     conn,
+		nonce:    newNonce(),
 		state:    StateConnected,
 		outbound: make(chan Message, 32),
 		inbound:  make(chan Message, 32),

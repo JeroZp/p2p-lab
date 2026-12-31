@@ -17,7 +17,7 @@ const (
 	TypePong      MessageType = "pong"
 	TypeHandshake MessageType = "handshake"
 	TypeGossip    MessageType = "gossip"
-
+	TypeProof     MessageType = "proof"
 	TypeHeartbeat MessageType = "heartbeat"
 	TypePeers     MessageType = "peers"
 )
@@ -31,9 +31,16 @@ type Message struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
-// HandshakePayload carries the address others can dial to reach the sender.
+// HandshakePayload is how a node introduces itself.
 type HandshakePayload struct {
-	Addr string `json:"addr"`
+	Addr  string `json:"addr"`  // where others can dial us, if anywhere
+	Key   []byte `json:"key"`   // our public key
+	Nonce []byte `json:"nonce"` // challenge the other side must sign
+}
+
+// ProofPayload answers the nonce received in a handshake.
+type ProofPayload struct {
+	Sig []byte `json:"sig"`
 }
 
 // maxMessageSize caps incoming messages to prevent memory exhaustion

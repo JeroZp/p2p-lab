@@ -7,7 +7,6 @@ import (
 	"net"
 	"sync"
 
-	"encoding/json"
 	"math/rand"
 	"time"
 
@@ -131,7 +130,7 @@ func (n *Node) dialConn(addr string) (*Conn, error) {
 	conn := newConn(n.ctx, placeholder, tc)
 	conn.start()
 
-	handshake := n.handshakeMessage()
+	handshake := n.handshakeMessage(conn)
 	if err := conn.Send(handshake); err != nil {
 		conn.close()
 		return nil, fmt.Errorf("send handshake: %w", err)
@@ -149,34 +148,24 @@ func (n *Node) serveConn(conn *Conn) {
 	defer n.removePeer(conn)
 	defer conn.close()
 
-	handshakeDone := false
+	verified := false
 
 	for {
 		select {
 		case msg := <-conn.inbound:
 			if msg.Type == TypeHandshake {
-				if handshakeDone { // ignore duplicate handshakes
-					continue
+				if err := n.receiveHandshake(conn, msg); err != nil {
+					log.Printf("handshake rejected: %v", err)
+					return
 				}
-				// now we know the peer's NodeID - register them properly
-				conn.id = msg.From
-				var hs HandshakePayload
-				if err := json.Unmarshal(msg.Payload, &hs); err == nil {
-					conn.addr = hs.Addr
+				continue
+			}
+			if !verified { // only a valid proof opens the door
+				if err := n.receiveProof(conn, msg); err != nil {
+					log.Printf("handshake rejected: %v", err)
+					return
 				}
-				n.addPeer(conn)
-				log.Printf("peer connected: %s", msg.From)
-				n.onConnectMu.RLock()
-				for _, f := range n.onConnect {
-					f(msg.From)
-				}
-				n.onConnectMu.RUnlock()
-				handshakeDone = true
-
-				if conn.id != n.ID {
-					reply := n.handshakeMessage()
-					conn.Send(reply)
-				}
+				verified = true
 				continue
 			}
 
@@ -394,13 +383,4 @@ func (n *Node) OnPeerConnected(f func(id common.NodeID)) {
 	n.onConnectMu.Lock()
 	defer n.onConnectMu.Unlock()
 	n.onConnect = append(n.onConnect, f)
-}
-
-// handshakeMessage is how we introduce ourselves to a peer.
-func (n *Node) handshakeMessage() Message {
-	msg := Message{Type: TypeHandshake, From: n.ID, ID: "handshake"}
-	if n.Advertise != "" {
-		msg.Payload, _ = json.Marshal(HandshakePayload{Addr: n.Advertise})
-	}
-	return msg
 }
