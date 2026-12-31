@@ -26,9 +26,9 @@ const seenTTL = 10 * time.Minute
 
 // GossipPayload is carried inside a core.Message's Payload field.
 type GossipPayload struct {
-	TTL  	int    `json:"ttl"`
-	Data 	[]byte `json:"data"`
-	SentAt  int64  `json:"sent_at"`
+	TTL    int    `json:"ttl"`
+	Data   []byte `json:"data"`
+	SentAt int64  `json:"sent_at"`
 }
 
 // seenEntry tracks when we swa a message so we can expire old entries.
@@ -99,8 +99,8 @@ func (e *Engine) Broadcast(data []byte) error {
 	id := fmt.Sprintf("%s-%d", e.node.ID, time.Now().UnixNano())
 
 	payload := GossipPayload{
-		TTL:  defaultTTL,
-		Data: data,
+		TTL:    defaultTTL,
+		Data:   data,
 		SentAt: time.Now().UnixNano(),
 	}
 	payloadBytes, err := json.Marshal(payload)
@@ -130,10 +130,7 @@ func (e *Engine) forward(msg core.Message) error {
 		peers[i], peers[j] = peers[j], peers[i]
 	})
 
-	k := FanOut
-	if k > len(peers) {
-		k = len(peers)
-	}
+	k := min(FanOut, len(peers))
 
 	for _, peerID := range peers[:k] {
 		if err := e.node.Send(peerID, msg); err != nil {
@@ -159,7 +156,7 @@ func (e *Engine) handle(msg core.Message) {
 		return
 	}
 	e.markSeen(msg.ID)
-	
+
 	if payload.SentAt > 0 {
 		latency := time.Since(time.Unix(0, payload.SentAt))
 		e.metrics.deliveryLatency.Observe(latency.Seconds())
@@ -217,7 +214,7 @@ func (e *Engine) evictLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			e.evictLoop()
+			e.evictSeen()
 		case <-e.ctx.Done():
 			return
 		}
