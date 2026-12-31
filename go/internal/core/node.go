@@ -169,6 +169,13 @@ func (n *Node) serveConn(conn *Conn) {
 				continue
 			}
 
+			// A peer only speaks for itself. Gossip is the exception: it
+			// forwards messages written by other nodes.
+			if msg.Type != TypeGossip && msg.From != conn.id {
+				log.Printf("closing %s: it sent a message as %s", conn.id, msg.From)
+				return
+			}
+
 			n.metrics.messagesReceivedTotal.WithLabelValues(string(msg.Type)).Inc()
 			if msg.Type == TypePeers {
 				n.handlePeers(msg)

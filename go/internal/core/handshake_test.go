@@ -89,3 +89,29 @@ func TestProof(t *testing.T) {
 		})
 	}
 }
+
+func TestNode_ClosesPeerThatLiesAboutFrom(t *testing.T) {
+	server, _ := NewNode(t.TempDir() + "/server.key")
+	liar, _ := NewNode(t.TempDir() + "/liar.key")
+	defer server.Shutdown()
+	defer liar.Shutdown()
+
+	server.Listen("127.0.0.1:0")
+	liar.Dial(server.Addr())
+	time.Sleep(200 * time.Millisecond)
+
+	// Gossip may carry someone else's NodeID
+	other := common.HashKey("node3")
+	liar.Send(server.ID, Message{Type: TypeGossip, From: other, ID: "g1"})
+	time.Sleep(100 * time.Millisecond)
+	if !server.isConnected(liar.ID) {
+		t.Fatal("forwarded gossip should be allowed")
+	}
+
+	// Anything else may not
+	liar.Send(server.ID, Message{Type: TypePing, From: other, ID: "p1"})
+	time.Sleep(100 * time.Millisecond)
+	if server.isConnected(liar.ID) {
+		t.Fatal("the liar should have been disconnected")
+	}
+}
